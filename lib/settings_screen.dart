@@ -6,6 +6,7 @@ import 'dusty_atmosphere.dart';
 import 'tactical_button.dart';
 import 'audio_manager.dart'; // REQUIRED FOR SOUNDS
 import 'credits_screen.dart'; // REQUIRED FOR NAVIGATION
+import 'llm_service.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -19,13 +20,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
   
   final _apiKeyController = TextEditingController();
   final _goalController = TextEditingController();
-  String _selectedProvider = 'Groq (Default)';
+  final _modelController = TextEditingController(); // For manual entry if needed
+  
+  String _selectedProvider = 'Proxy (Default)';
   String _activeCategory = "Day-to-day Convo";
+  String _selectedModel = '';
   
   bool _isLoading = true;
   bool _isSaving = false;
+  bool _isFetchingModels = false;
 
-  final List<String> _providers = ['Groq (Default)', 'OpenAI', 'Custom'];
+  final List<String> _providers = LLMService.providers;
+  List<String> _availableModels = [];
+
   final List<String> _categories = ["Day-to-day Convo", "Paleontology", "Software Engineering", "Game Design", "Digital Electronics", "Acoustic Music"];
 
   @override
@@ -41,13 +48,52 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (profile != null) {
         setState(() {
           _goalController.text = (profile['daily_goal'] ?? 10).toString();
-          _apiKeyController.text = profile['custom_api_key'] ?? '';
           _activeCategory = profile['active_category'] ?? "Day-to-day Convo";
-          _selectedProvider = profile['ai_provider'] ?? 'Groq (Default)'; 
         });
       }
     }
+    
+    // Load local LLM settings
+    _selectedProvider = await LLMService.getProvider();
+    final apiKey = await LLMService.getApiKey();
+    _apiKeyController.text = apiKey ?? '';
+    _selectedModel = await LLMService.getModel();
+    _modelController.text = _selectedModel;
+    
+    if (_selectedModel.isNotEmpty) {
+      _availableModels = [_selectedModel];
+    }
+    
     setState(() => _isLoading = false);
+  }
+
+  Future<void> _fetchModels() async {
+    if (_selectedProvider == 'Proxy (Default)' || _apiKeyController.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Please select a provider and enter an API key.')));
+      return;
+    }
+    
+    setState(() => _isFetchingModels = true);
+    
+    try {
+      final models = await LLMService.fetchModels(_selectedProvider, _apiKeyController.text.trim());
+      setState(() {
+        _availableModels = models;
+        if (models.isNotEmpty && !models.contains(_selectedModel)) {
+          _selectedModel = models.first;
+          _modelController.text = _selectedModel;
+        }
+      });
+      if (models.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No models found. You can enter it manually.')));
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Models fetched successfully.')));
+      }
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
+    } finally {
+      setState(() => _isFetchingModels = false);
+    }
   }
 
   Future<void> _saveSettings() async {
@@ -59,10 +105,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
         int newGoal = int.tryParse(_goalController.text.trim()) ?? 10;
         await _supabase.from('profiles').update({
           'daily_goal': newGoal,
-          'custom_api_key': _apiKeyController.text.trim().isEmpty ? null : _apiKeyController.text.trim(),
           'active_category': _activeCategory,
-          'ai_provider': _selectedProvider, 
         }).eq('id', user.id);
+        
+        await LLMService.setProvider(_selectedProvider);
+        await LLMService.setApiKey(_apiKeyController.text);
+        
+        // If models are fetched, save selected one. Else fallback to manual entry
+        final selectedModel = _availableModels.isNotEmpty ? _selectedModel : _modelController.text.trim();
+        await LLMService.setModel(selectedModel);
         
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('CONFIGURATION SECURED')));
@@ -246,6 +297,48 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ],
                         ),
                       ),
+                      
+                      const SizedBox(height: 20),
+                      
+                      if (_selectedProvider != 'Proxy (Default)') ...[
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text("MODEL", style: TextStyle(color: theme.colorScheme.onSurface.withOpacity(0.6), fontWeight: FontWeight.bold, letterSpacing: 2.0, fontSize: 13)),
+                            ElevatedButton(
+                              onPressed: _isFetchingModels ? null : _fetchModels,
+                              style: ElevatedButton.styleFrom(backgroundColor: theme.colorScheme.primary.withOpacity(0.2)),
+                              child: _isFetchingModels 
+                                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                                : Text("FETCH MODELS", style: TextStyle(color: theme.colorScheme.primary, fontSize: 10, letterSpacing: 1.5)),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        if (_availableModels.isNotEmpty)
+                          TacticalSelector(
+                            label: '', // Hidden label as it's inline
+                            options: _availableModels,
+                            currentValue: _availableModels.contains(_selectedModel) ? _selectedModel : _availableModels.first,
+                            onChanged: (val) => setState(() {
+                              _selectedModel = val;
+                              _modelController.text = val;
+                            }),
+                          )
+                        else
+                          TextField(
+                            controller: _modelController,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(letterSpacing: 1.5, fontSize: 14),
+                            decoration: InputDecoration(
+                              hintText: 'e.g. gpt-4',
+                              hintStyle: TextStyle(color: theme.colorScheme.onSurface.withOpacity(0.2)),
+                              enabledBorder: const OutlineInputBorder(borderSide: BorderSide(color: Colors.white24)),
+                              focusedBorder: OutlineInputBorder(borderSide: BorderSide(color: theme.colorScheme.primary)),
+                            ),
+                            onChanged: (val) => _selectedModel = val,
+                          ),
+                      ],
                       
                       const SizedBox(height: 60),
 

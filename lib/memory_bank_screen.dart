@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:http/http.dart' as http;
+import 'llm_service.dart';
 import 'dusty_atmosphere.dart';
 import 'audio_manager.dart';
 
@@ -301,29 +301,12 @@ class _MemoryCardState extends State<MemoryCard> {
     });
 
     try {
-      final session = Supabase.instance.client.auth.currentSession;
-      final token = session?.accessToken;
+      final systemPrompt = "You are a secure dictionary API. Return a JSON object with keys 'definition' (string, simple meaning) and 'examples' (array of 2 strings showing usage). No extra text.";
+      final userPrompt = "Word: ${widget.word}";
 
-      final response = await http.post(
-        Uri.parse('https://vocab-proxy-three.vercel.app/api/generate'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-        body: jsonEncode({
-          "model": "llama-3.3-70b-versatile",
-          "response_format": {"type": "json_object"},
-          "messages": [
-            {
-              "role": "system",
-              "content": "You are a secure dictionary API. Return a JSON object with keys 'definition' (string, simple meaning) and 'examples' (array of 2 strings showing usage). No extra text."
-            },
-            {
-              "role": "user",
-              "content": "Word: ${widget.word}"
-            }
-          ]
-        }),
+      final response = await LLMService.callLLM(
+        systemPrompt: systemPrompt,
+        userPrompt: userPrompt,
       );
 
       if (response.statusCode == 200 && mounted) {

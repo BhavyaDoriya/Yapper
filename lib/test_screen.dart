@@ -1,7 +1,8 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
+
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'llm_service.dart';
 import 'dusty_atmosphere.dart'; // THE PHYSICS ENGINE
 
 class TestScreen extends StatefulWidget {
@@ -70,32 +71,13 @@ class _TestScreenState extends State<TestScreen> {
 
   Future<void> _generateQuizFromAI(List<String> words) async {
     try {
-      // 1. GET THE USER'S SECURE BADGE
-      final session = _supabase.auth.currentSession;
-      if (session == null) throw Exception("Unauthorized: No secure session found.");
-      final token = session.accessToken;
+      final systemPrompt = "You are a quiz generator. Create a quiz using exactly the words provided. Return a JSON object with a single key 'quiz' containing an array of question objects. Randomly mix two types of objects: 1) {\"type\": \"open\", \"word\": \"...\", \"question\": \"Explain the meaning of '...' in your own words.\"} AND 2) {\"type\": \"mcq\", \"word\": \"...\", \"question\": \"Which is a synonym/antonym for '...'?\", \"options\": [\"A\", \"B\", \"C\", \"D\"], \"answer\": \"Correct Option\"}.";
+      final userPrompt = "Generate a ${words.length}-question quiz for these words: ${words.join(', ')}";
 
-      final response = await http.post(
-        Uri.parse('https://vocab-proxy-three.vercel.app/api/generate'), 
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token', // 2. SHOW THE BADGE TO VERCEL
-        },
-        body: jsonEncode({
-          "model": "llama-3.3-70b-versatile", 
-          "response_format": {"type": "json_object"}, 
-          "messages": [
-            {
-              "role": "system",
-              "content": "You are a quiz generator. Create a quiz using exactly the words provided. Return a JSON object with a single key 'quiz' containing an array of question objects. Randomly mix two types of objects: 1) {\"type\": \"open\", \"word\": \"...\", \"question\": \"Explain the meaning of '...' in your own words.\"} AND 2) {\"type\": \"mcq\", \"word\": \"...\", \"question\": \"Which is a synonym/antonym for '...'?\", \"options\": [\"A\", \"B\", \"C\", \"D\"], \"answer\": \"Correct Option\"}."
-            },
-            {
-              "role": "user",
-              "content": "Generate a ${words.length}-question quiz for these words: ${words.join(', ')}"
-            }
-          ],
-          "temperature": 0.7, 
-        }),
+      final response = await LLMService.callLLM(
+        systemPrompt: systemPrompt,
+        userPrompt: userPrompt,
+        temperature: 0.7,
       );
 
       if (response.statusCode == 200) {
@@ -130,31 +112,12 @@ class _TestScreenState extends State<TestScreen> {
     final currentQ = _quizQuestions[_currentIndex];
 
     try {
-      // 1. GET THE USER'S SECURE BADGE
-      final session = _supabase.auth.currentSession;
-      if (session == null) throw Exception("Unauthorized: No secure session found.");
-      final token = session.accessToken;
+      final systemPrompt = "You are a strict JSON API. Read the user's explanation of the word. Evaluate if it is generally correct. You MUST return ONLY a valid JSON object: {\"correct\": true} or {\"correct\": false}. No markdown, no extra text.";
+      final userPrompt = "Word: ${currentQ['word']}. User Explanation: ${_answerController.text.trim()}";
 
-      final response = await http.post(
-        Uri.parse('https://vocab-proxy-three.vercel.app/api/generate'), 
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token', // 2. SHOW THE BADGE TO VERCEL
-        },
-        body: jsonEncode({
-          "model": "llama-3.3-70b-versatile", 
-          "response_format": {"type": "json_object"}, 
-          "messages": [
-            {
-              "role": "system",
-              "content": "You are a strict JSON API. Read the user's explanation of the word. Evaluate if it is generally correct. You MUST return ONLY a valid JSON object: {\"correct\": true} or {\"correct\": false}. No markdown, no extra text."
-            },
-            {
-              "role": "user",
-              "content": "Word: ${currentQ['word']}. User Explanation: ${_answerController.text.trim()}"
-            }
-          ]
-        }),
+      final response = await LLMService.callLLM(
+        systemPrompt: systemPrompt,
+        userPrompt: userPrompt,
       );
 
       if (response.statusCode == 200 && mounted) {

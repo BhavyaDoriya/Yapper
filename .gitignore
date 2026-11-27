@@ -38,6 +38,7 @@ key.properties
 
 # Secrets (CRITICAL)
 .env
+.github/modernize/
 # Ignore desktop build folders
 /linux/
 /macos/

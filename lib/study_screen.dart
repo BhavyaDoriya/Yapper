@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'dusty_atmosphere.dart'; // THE PHYSICS ENGINE
+import 'llm_service.dart';
 
 class StudyScreen extends StatefulWidget {
   final int batchSize;
@@ -52,32 +52,10 @@ class _StudyScreenState extends State<StudyScreen> {
 
   Future<void> _fetchWordsFromAI({required int count, required bool isReplacement}) async {
     try {
-      // 1. GET THE USER'S SECURE BADGE
-      final session = _supabase.auth.currentSession;
-      if (session == null) throw Exception("Unauthorized: No secure session found.");
-      final token = session.accessToken; 
-
-      final response = await http.post(
-        Uri.parse('https://vocab-proxy-three.vercel.app/api/generate'), 
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token', // 2. SHOW THE BADGE TO VERCEL
-        },
-        body: jsonEncode({
-          "model": "llama-3.3-70b-versatile", 
-          "response_format": {"type": "json_object"}, 
-          "messages": [
-            {
-              "role": "system",
-              "content": "You are an AI vocabulary generator. You MUST return a JSON object containing a single key called 'words'. The value of 'words' MUST be an array of exactly $count unique JSON objects. Each object must have these four keys: 'word' (string, lowercase), 'definition' (string, simple everyday language), 'examples' (array of 2 strings), 'synonyms' (array of 3 strings)."
-            },
-            {
-              "role": "user",
-              "content": "Category: ${widget.activeCategory}. CRITICAL: Do NOT generate any of these words: ${seenWords.join(', ')}."
-            }
-          ],
-          "temperature": 1.0, 
-        }),
+      final response = await LLMService.generateVocabulary(
+        count: count,
+        activeCategory: widget.activeCategory,
+        seenWords: seenWords.toList(),
       );
 
       if (response.statusCode == 200) {
